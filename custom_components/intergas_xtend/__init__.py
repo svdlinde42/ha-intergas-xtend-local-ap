@@ -1,7 +1,8 @@
 """The Intergas Xtend integration.
 
 Monitors an Intergas Xtend boiler through the REST interface of its built-in
-Wi-Fi access point. Phase 1 is read-only; see AGENTS.md for the design.
+Wi-Fi access point. Phase 1 is read-only; Phase 2 writes installer
+parameters (P046 only for now). See AGENTS.md for the design.
 """
 
 from __future__ import annotations
@@ -15,9 +16,15 @@ from .api import XtendApi
 from .const import DOMAIN
 from .coordinator import XtendConfigEntry, XtendCoordinator, issue_id_for_host
 
-# Phase 1 is read-only: sensors, binary sensors (status bits) plus the
-# "Poll now" button, which only polls.
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+# Sensors and binary sensors (status bits) only read. The buttons poll now or
+# reset the active notification. The switch writes installer parameter P046
+# (DHW tank), the first Phase 2 write.
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: XtendConfigEntry) -> bool:

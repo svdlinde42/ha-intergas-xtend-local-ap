@@ -676,7 +676,7 @@
       "Create tests/test_switch.py: state on with the params fixture; off with P046 = 0; unavailable when params is None; turn_off sends {\"P046\": 0} and refreshes; write error raises HomeAssistantError",
       "Verify: pytest passes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "docs",

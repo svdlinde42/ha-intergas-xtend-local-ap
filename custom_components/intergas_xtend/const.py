@@ -83,6 +83,9 @@ SERVICE_CODE = "15"
 # works, so the full list is read and filtered here.
 PARAMS_USED: tuple[str, ...] = ("P046",)
 
+# P046 switches the DHW tank: 1 = on, 0 = off (owner, 2026-10-14).
+PARAM_DHW_TANK = "P046"
+
 # Translation keys (strings.json "exceptions") of the errors raised when a
 # write to the device fails.
 EXC_SET_PARAM_FAILED = "set_param_failed"

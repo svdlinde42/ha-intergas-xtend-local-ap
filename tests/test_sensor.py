@@ -1116,7 +1116,7 @@ async def test_n095_state_and_attributes(
     assert len(notification.attributes["cause_solution"]) == 4
 
 
-async def test_57_sensors_7_binary_sensors_and_2_buttons_are_registered(
+async def test_57_sensors_7_binary_sensors_2_buttons_and_1_switch_are_registered(
     hass: HomeAssistant, stats_payload: dict[str, int | str]
 ) -> None:
     # 55 stats fields plus the 2 derived COP total sensors.
@@ -1129,7 +1129,9 @@ async def test_57_sensors_7_binary_sensors_and_2_buttons_are_registered(
     assert domains.count("binary_sensor") == 7
     # "Poll now" and "Reset notification".
     assert domains.count("button") == 2
-    assert len(domains) == 66
+    # "DHW tank" (P046).
+    assert domains.count("switch") == 1
+    assert len(domains) == 67
 
 
 # Operating mode (field 7e51): an enum from docs/operating-modes.json.

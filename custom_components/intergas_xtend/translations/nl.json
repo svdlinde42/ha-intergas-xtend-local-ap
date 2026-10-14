@@ -291,6 +291,11 @@
       "cop_total_dhw": {
         "name": "COP totaal tapwater"
       }
+    },
+    "switch": {
+      "dhw_tank": {
+        "name": "Warmwatervat"
+      }
     }
   },
   "issues": {

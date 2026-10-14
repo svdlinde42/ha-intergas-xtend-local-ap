@@ -60,8 +60,9 @@ distribute add-ons.
 2. **Phase 2 – installer parameters.** Read parameter list, then expose writable entities
    (`number`/`select`/`switch`) that push values back. Writes change boiler configuration:
    gate them behind explicit entity types, validate ranges from the device's own metadata
-   where available, and refresh the coordinator after each write. Do not start Phase 2
-   until Phase 1 is stable against a real device.
+   where available, and refresh the coordinator after each write. The owner confirmed
+   Phase 1 stable on the real device on 2026-10-14. Phase 2 has started with one write
+   only: the DHW tank switch for installer parameter P046 (`switch.py`).
 
 ## Intended layout
 
@@ -80,7 +81,8 @@ custom_components/intergas_xtend/
                      # docs/operating-modes.json by scripts/gen_operating_modes_py.py
   sensor.py, button.py                 # phase 1 (button = "Poll now")
   binary_sensor.py   # phase 1: status bits of 77d2, 77c3, f9f2 (docs/xtend-enums.json)
-  number.py, select.py, switch.py      # phase 2
+  switch.py          # phase 2: DHW tank switch (installer parameter P046)
+  number.py, select.py                 # phase 2, not started
   manifest.json, strings.json, translations/
 hacs.json
 tests/               # pytest-homeassistant-custom-component
