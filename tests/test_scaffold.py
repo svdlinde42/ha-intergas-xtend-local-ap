@@ -37,7 +37,7 @@ def test_manifest_is_valid_and_matches_domain() -> None:
     manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == DOMAIN
     assert manifest["name"] == "Intergas Xtend"
-    assert manifest["version"] == "0.2.0"
+    assert manifest["version"] == "0.3.0"
     assert manifest["iot_class"] == "local_polling"
     assert manifest["config_flow"] is True
     assert manifest["requirements"] == []

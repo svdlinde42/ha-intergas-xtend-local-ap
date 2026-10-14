@@ -125,7 +125,7 @@ Actions on push.
 
 ## Versioning
 
-- The version lives only in `custom_components/intergas_xtend/manifest.json` (0.2.0 since
+- The version lives only in `custom_components/intergas_xtend/manifest.json` (0.3.0 since
   2026-10-14).
 - Never bump it automatically, not in a ralph iteration and not as part of another change.
 - Before every `git push`, ask the owner whether to bump major or minor. Make the bump in a
