@@ -125,11 +125,15 @@ Actions on push.
 
 ## Versioning
 
-- The version lives only in `custom_components/intergas_xtend/manifest.json` (0.3.0 since
-  2026-10-14).
-- Never bump it automatically, not in a ralph iteration and not as part of another change.
-- Before every `git push`, ask the owner whether to bump major or minor. Make the bump in a
-  commit of its own.
+- The version lives only in git tags `vX.Y.Z`. HACS reads it from the latest GitHub
+  release; a tag without a release is not enough.
+- `custom_components/intergas_xtend/manifest.json` keeps the placeholder `"0.0.0"`. Pushing
+  a tag runs `.github/workflows/release.yml`: it writes the tag version into the manifest,
+  zips the integration and publishes the release (`zip_release` in `hacs.json`).
+- Never create or push a version tag automatically, not in a ralph iteration and not as
+  part of another change. Before tagging, ask the owner whether to bump major or minor.
+- For a tag whose commit has no `release.yml`, run
+  `gh workflow run release.yml -f tag=vX.Y.Z`.
 
 ## Conventions
 

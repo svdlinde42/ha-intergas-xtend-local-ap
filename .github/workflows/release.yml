@@ -1,0 +1,57 @@
+# Publishes a GitHub release for a version tag (vX.Y.Z).
+# HACS takes the version from the tag of the latest GitHub release; tags alone are
+# not enough (https://www.hacs.xyz/docs/publish/start/#hacsjson).
+# manifest.json keeps the placeholder "0.0.0" in the repository. This workflow
+# writes the tag version into it and attaches the integration as a zip, which
+# hacs.json points to with zip_release and filename.
+# workflow_dispatch builds a release for a tag whose commit has no copy of this file.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag in the form vX.Y.Z"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: zip release
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check tag format
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match vX.Y.Z"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Write the tag version into manifest.json
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          path = "custom_components/intergas_xtend/manifest.json"
+          with open(path, encoding="utf-8") as f:
+              manifest = json.load(f)
+          manifest["version"] = os.environ["TAG"].removeprefix("v")
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          EOF
+      - name: Build the zip
+        # HACS expects the integration files at the root of the zip.
+        working-directory: custom_components/intergas_xtend
+        run: zip -r "$GITHUB_WORKSPACE/intergas_xtend.zip" . -x '__pycache__/*'
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" intergas_xtend.zip --verify-tag --title "$TAG" --generate-notes

@@ -3,7 +3,7 @@
 Monitor and manage Intergas Xtend in HomeAssistant using the Xtend's local AP
 
 This is a Home Assistant custom integration, installed with HACS. It reads the status of an
-Intergas Xtend through the Wi-Fi access point (AP) of the Xtend. Version 0.3 changes one setting
+Intergas Xtend through the Wi-Fi access point (AP) of the Xtend. The integration changes one setting
 on the boiler: the **DHW tank** switch (installer parameter P046). It can also reset the active
 notification. Everything else is read-only.
 

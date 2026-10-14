@@ -4,7 +4,7 @@
     "description": "Repository skeleton for the custom integration exists",
     "steps": [
       "Create custom_components/intergas_xtend/__init__.py with empty async_setup_entry and async_unload_entry",
-      "Create manifest.json with domain intergas_xtend, name 'Intergas Xtend', version 0.2.0 (was 0.1.0 at first release; see the version item), iot_class local_polling, config_flow true, empty requirements, codeowners, documentation and issue_tracker URLs",
+      "Create manifest.json with domain intergas_xtend, name 'Intergas Xtend', placeholder version 0.0.0 (see the version item), iot_class local_polling, config_flow true, empty requirements, codeowners, documentation and issue_tracker URLs",
       "Create const.py with DOMAIN, DEFAULT_HOST = '10.20.30.1', DEFAULT_SCAN_INTERVAL = 10, MIN_SCAN_INTERVAL = 5, MAX_SCAN_INTERVAL = 60",
       "Create hacs.json with name and minimum HA version",
       "Create .gitignore for Python, .venv, .pytest_cache, .ruff_cache",
@@ -587,12 +587,15 @@
   },
   {
     "category": "scaffold",
-    "description": "Integration version is 0.2.0 and is only bumped on request",
+    "description": "The version lives only in git tags vX.Y.Z; a tag push publishes a zip release for HACS",
     "steps": [
-      "The owner set the current version to 0.2 on 2026-10-14: one update after the first release",
-      "Set \"version\": \"0.2.0\" in custom_components/intergas_xtend/manifest.json; update item 0 of plans/prd.json, tests/test_scaffold.py (if it checks the version) and the 'Version 0.1' text in README.md",
-      "Add a section Versioning to AGENTS.md: the version lives only in manifest.json; never bump it automatically; before every git push, ask the owner whether to bump major or minor and bump it in its own commit",
-      "Verify: grep finds 0.2.0 in manifest.json, no '0.1.0' or 'Version 0.1' is left outside plans/prd.json history text, and pytest passes"
+      "The owner decided on 2026-10-14: no version in the repository; HACS reads the version from the latest GitHub release (https://www.hacs.xyz/docs/publish/start/#hacsjson)",
+      "manifest.json keeps the placeholder version 0.0.0; tests/test_scaffold.py checks it",
+      "Add .github/workflows/release.yml: on a v* tag push (or workflow_dispatch with a tag), write the tag version into manifest.json, zip custom_components/intergas_xtend and create the GitHub release with the zip attached",
+      "hacs.json: zip_release true, filename intergas_xtend.zip, hide_default_branch true",
+      "Section Versioning in AGENTS.md: never tag automatically; ask the owner major or minor before tagging",
+      "Tag v0.1.0 = 386c66b and v0.2.0 = d7c70d5; build their releases with workflow_dispatch",
+      "Verify: grep finds no 0.x.0 version outside manifest.json placeholder and progress.txt, pytest passes, and the v0.2.0 release zip has version 0.2.0 in manifest.json"
     ],
     "passes": true
   },
@@ -680,7 +683,7 @@
   },
   {
     "category": "docs",
-    "description": "README describes version 0.2, the reset button and the DHW tank switch",
+    "description": "README describes the reset button and the DHW tank switch",
     "steps": [
       "Do this item after the button and switch items",
       "Add 'Reset notification' and 'DHW tank' to the Entities section of README.md",

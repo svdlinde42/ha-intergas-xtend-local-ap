@@ -78,8 +78,9 @@ def scan_interval_from_entry(entry: ConfigEntry) -> int:
 def params_interval_from_entry(entry: ConfigEntry) -> int:
     """Return the configured installer parameter poll interval in seconds.
 
-    Options win over data, like scan_interval_from_entry. Entries created by
-    version 0.1 or 0.2 have the key in neither and get DEFAULT_PARAMS_INTERVAL.
+    Options win over data, like scan_interval_from_entry. Entries created
+    before this setting existed have the key in neither and get
+    DEFAULT_PARAMS_INTERVAL.
     """
     return int(
         entry.options.get(
