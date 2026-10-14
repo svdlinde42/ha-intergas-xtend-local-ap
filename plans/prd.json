@@ -583,6 +583,124 @@
       "Switch the AP off or wait more than 15 minutes without polling; verify sensors become unavailable, the repairs issue appears and the log shows backoff starting",
       "Switch the AP on again and reconnect the HA host Wi-Fi if needed; press 'Poll now'; verify values return without a restart, the issue disappears and polling is back at the configured interval"
     ],
+    "passes": true
+  },
+  {
+    "category": "scaffold",
+    "description": "Integration version is 0.2.0 and is only bumped on request",
+    "steps": [
+      "The owner set the current version to 0.2 on 2026-10-14: one update after the first release",
+      "Set \"version\": \"0.2.0\" in custom_components/intergas_xtend/manifest.json; update item 0 of plans/prd.json, tests/test_scaffold.py (if it checks the version) and the 'Version 0.1' text in README.md",
+      "Add a section Versioning to AGENTS.md: the version lives only in manifest.json; never bump it automatically; before every git push, ask the owner whether to bump major or minor and bump it in its own commit",
+      "Verify: grep finds 0.2.0 in manifest.json, no '0.1.0' or 'Version 0.1' is left outside plans/prd.json history text, and pytest passes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "api",
+    "description": "api.py can authenticate, read and write installer parameters and reset a notification",
+    "steps": [
+      "Do this item after the version item",
+      "Endpoints captured from the device by the owner on 2026-10-14 (firmware V1.20-); put the paths in const.py with that source comment: AUTH_PATH = /api/auth, PARAMS_PATH = /api/params/values, RESET_WARNING_PATH = /api/reset/warning",
+      "Auth: POST /api/auth with body {\"code\": \"15\"} returns {\"token\": <str>, \"role\": \"SERVICE\"}; the cookie is auth=<token><role> (token and role joined, confirmed by the owner). SERVICE_CODE = \"15\" is a constant in const.py; source: default service code from the Xtend installer manual (owner decision)",
+      "Never log the token or cookie, and never put a real token in docs, fixtures or diagnostics; tests use a fake token",
+      "Add XtendAuthError(XtendError). Add a private request helper with the same timeout and error mapping as async_get_stats; with auth it sends the cookie, and on 401 or 403 it authenticates once and retries once",
+      "async_authenticate(): POST /api/auth, keep the cookie value in memory only",
+      "async_get_params() -> dict[str, int]: GET /api/params/values, response {\"params\": {\"P000\": 1, ...}}; no cookie needed (owner tested in an incognito browser, 2026-10-14)",
+      "async_set_params(params: dict[str, int]): POST /api/params/values with body {\"params\": {...}} and the auth cookie",
+      "async_reset_warning(code: int): POST /api/reset/warning with body {\"code\": <int>}; no auth (it works from the summary page, confirmed by the owner)",
+      "Store the owner's GET response as tests/fixtures/params_values.json (P000-P255, P141/P143/P145/P147 are missing; P046 = 1)",
+      "Add docs/params-api.md with these four calls, the cookie format (placeholder token), P046 meaning and what is not confirmed (token lifetime)",
+      "Tests in tests/test_api.py with the existing aiohttp_server pattern: auth builds the cookie from token + role; params GET sends no cookie; set params sends the cookie and the exact body; 401 on write re-authenticates and retries once; reset sends {\"code\": 82} without a cookie; timeout and non-200 map to the existing exceptions",
+      "Verify: ruff check, ruff format --check and pytest tests/test_api.py pass, and grep finds no token value in docs/ or tests/fixtures/"
+    ],
+    "passes": false
+  },
+  {
+    "category": "config_flow",
+    "description": "Config and options flow have a separate poll interval for installer parameters",
+    "steps": [
+      "Do this item after the api item",
+      "Add CONF_PARAMS_INTERVAL = \"params_interval\", DEFAULT_PARAMS_INTERVAL = 60, MIN_PARAMS_INTERVAL = 10 and MAX_PARAMS_INTERVAL = 300 (seconds) to const.py (owner decision, 2026-10-14)",
+      "Add the field to USER_SCHEMA and OPTIONS_SCHEMA in config_flow.py as a slider: NumberSelector with min 10, max 300, step 10, mode slider, unit s. The step of 10 is our own choice. Leave the existing scan_interval field as it is",
+      "Add params_interval_from_entry(entry) to coordinator.py next to scan_interval_from_entry: options win over data, and an entry without the key (created by 0.1/0.2) gets 60",
+      "Strings in strings.json, translations/en.json and translations/nl.json for the user step and the options step: name 'Settings poll interval (seconds)' / 'Poll-interval instellingen (seconden)'; description: how often the installer settings are read, between 10 and 300 seconds",
+      "Tests in tests/test_config_flow.py: the default is 60; 5 and 301 are rejected; the options flow stores the new value; an entry without the key gives 60",
+      "Verify: pytest tests/test_config_flow.py passes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "coordinator",
+    "description": "Coordinator also polls the installer parameters and re-reads after every write",
+    "steps": [
+      "Do this item after the params interval item",
+      "The coordinator stays the only source of HTTP traffic; coordinator.data stays the stats dict so existing entities do not change",
+      "Add PARAMS_USED = (\"P046\",) to const.py. Only the keys in PARAMS_USED are kept; all other parameters in the response are dropped (owner decision, 2026-10-14). The GET has no filter: the owner tested ?params= and ?fields= and neither works",
+      "Add coordinator.params: dict[str, int] | None. In _async_update_data, after a successful stats GET, call api.async_get_params() only when params is None, when at least params_interval seconds have passed since the last params read (use time.monotonic()), or when a re-read was forced. The params reads ride on the stats polls, so during backoff they slow down too",
+      "On XtendError from the params GET, log at debug level and set params to None. A params failure does not fail the poll and does not count toward backoff",
+      "Add coordinator.async_set_param(key, value): call api.async_set_params({key: value}); on XtendError raise HomeAssistantError with a translation key. Then force a params re-read and await coordinator.async_refresh(), so both the status and the settings are read again straight after the write. Do not use async_request_refresh(): its debouncer can delay the read",
+      "Add coordinator.async_reset_warning(code): call api.async_reset_warning(code); on XtendError raise HomeAssistantError; then await coordinator.async_refresh() so field 7940 is read again straight after the reset",
+      "Add an exceptions section to strings.json, translations/en.json and translations/nl.json for these errors",
+      "Tests in tests/test_coordinator.py (patch XtendApi.async_get_params like GET_STATS): only P046 is stored from the full fixture; params are not fetched again before params_interval has passed and are fetched after it; a params failure keeps sensors available and failures at 0; after async_set_param both async_get_stats and async_get_params are called once more without waiting for the interval; after async_reset_warning async_get_stats is called once more; a write error raises HomeAssistantError and does not refresh",
+      "Verify: pytest passes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "entities",
+    "description": "Reset notification button clears the active n-code",
+    "steps": [
+      "Do this item after the coordinator params item",
+      "Add XtendResetNotificationButton to button.py in the style of XtendPollNowButton: translation_key reset_notification, unique_id f\"{host}_reset_notification\", icon mdi:bell-cancel, entity category CONFIG",
+      "Names: English 'Reset notification', Dutch 'Melding resetten'",
+      "available is True only when coordinator data is present and field 7940 is not NO_CODE (255) and not NOT_AVAILABLE (32767)",
+      "async_press calls coordinator.async_reset_warning(int(data[\"7940\"])); example: n082 sends {\"code\": 82}",
+      "Tests: unavailable with stats_payload (7940 = 255); available with stats_payload_n095 and pressing it calls async_reset_warning with 95 and refreshes",
+      "Verify: pytest passes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "entities",
+    "description": "DHW tank switch turns installer parameter P046 on or off",
+    "steps": [
+      "Do this item after the coordinator params item",
+      "P046 switches the DHW tank: 1 = on, 0 = off (owner, 2026-10-14). Add PARAM_DHW_TANK = \"P046\" to const.py",
+      "Phase 1 is confirmed stable on the real device by the owner on 2026-10-14, so this first Phase 2 write may start; update the Phase 2 text in AGENTS.md (P046 only for now) and add switch.py to the layout",
+      "Add Platform.SWITCH to PLATFORMS in __init__.py and update the 'read-only' comment",
+      "Create switch.py with XtendDhwTankSwitch(CoordinatorEntity, SwitchEntity): translation_key dhw_tank, unique_id f\"{host}_dhw_tank\", icon mdi:water-boiler, entity category CONFIG",
+      "Names: English 'DHW tank', Dutch 'Warmwatervat'",
+      "is_on is coordinator.params[\"P046\"] == 1; available only when the coordinator is available and params contains P046",
+      "async_turn_on and async_turn_off call coordinator.async_set_param(\"P046\", 1) and (\"P046\", 0); no other value is ever sent",
+      "Create tests/test_switch.py: state on with the params fixture; off with P046 = 0; unavailable when params is None; turn_off sends {\"P046\": 0} and refreshes; write error raises HomeAssistantError",
+      "Verify: pytest passes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "docs",
+    "description": "README describes version 0.2, the reset button and the DHW tank switch",
+    "steps": [
+      "Do this item after the button and switch items",
+      "Add 'Reset notification' and 'DHW tank' to the Entities section of README.md",
+      "Add a warning that the DHW tank switch changes the boiler configuration (installer parameter P046) and logs in with the default service code",
+      "Link docs/params-api.md",
+      "In the Configuration section, describe the settings poll interval: default 60 s, 10 to 300 s; settings are read again straight after every change",
+      "Verify: README.md contains 'Reset notification', 'DHW tank' and 'P046'"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Reset button and DHW tank switch work against the real device",
+    "steps": [
+      "Install the new version in Home Assistant and restart",
+      "Verify: the DHW tank switch shows the same state as P046 on the device",
+      "Turn the switch off and on; verify P046 changes on the device and the switch follows after the next poll",
+      "With an active n-code, press 'Reset notification'; verify the code clears on the device and the notification sensor shows unknown",
+      "Verify: the HA log does not contain the auth token or cookie"
+    ],
     "passes": false
   }
 ]
