@@ -44,6 +44,9 @@ DEVICE_NAME = "Intergas Xtend"
 MANUFACTURER = "Intergas"
 # Stats id of the firmware version string, e.g. "V1.20-" (docs/stats-mapping.md).
 FIRMWARE_FIELD = "47e0"
+# Stats id of the active notification code (n-code), confirmed against the
+# device on 2026-10-06 (docs/stats-mapping.md).
+NOTIFICATION_FIELD = "7940"
 
 # Sentinel: a numeric stats field holds this value when the Xtend has no
 # value for it, e.g. a sensor that is not connected (docs/stats-mapping.md).

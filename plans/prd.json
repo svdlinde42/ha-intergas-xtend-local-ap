@@ -659,7 +659,7 @@
       "Tests: unavailable with stats_payload (7940 = 255); available with stats_payload_n095 and pressing it calls async_reset_warning with 95 and refreshes",
       "Verify: pytest passes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "entities",

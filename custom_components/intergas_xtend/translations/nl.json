@@ -66,6 +66,9 @@
     "button": {
       "poll_now": {
         "name": "Nu pollen"
+      },
+      "reset_notification": {
+        "name": "Melding resetten"
       }
     },
     "sensor": {

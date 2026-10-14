@@ -66,6 +66,9 @@
     "button": {
       "poll_now": {
         "name": "Poll now"
+      },
+      "reset_notification": {
+        "name": "Reset notification"
       }
     },
     "sensor": {
