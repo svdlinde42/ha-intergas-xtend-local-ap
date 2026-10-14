@@ -6,7 +6,9 @@ by moving time past the next scheduled poll (``scheduled_poll``), not by calling
 """
 
 from datetime import timedelta
+import json
 import logging
+from pathlib import Path
 from unittest.mock import patch
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
@@ -20,6 +22,7 @@ from homeassistant.const import (
     EntityCategory,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -32,13 +35,22 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.intergas_xtend.api import XtendConnectionError
+from custom_components.intergas_xtend.api import (
+    XtendAuthError,
+    XtendConnectionError,
+    XtendResponseError,
+)
 from custom_components.intergas_xtend.const import (
     BACKOFF_FACTOR,
     BACKOFF_MAX_SECONDS,
     BACKOFF_START_FAILURES,
+    CONF_PARAMS_INTERVAL,
+    DEFAULT_PARAMS_INTERVAL,
     DOMAIN,
+    EXC_RESET_WARNING_FAILED,
+    EXC_SET_PARAM_FAILED,
     ISSUE_AP_UNREACHABLE,
+    PARAMS_USED,
     STATS_FIELDS,
 )
 from custom_components.intergas_xtend.coordinator import (
@@ -46,8 +58,15 @@ from custom_components.intergas_xtend.coordinator import (
     issue_id_for_host,
 )
 
+from .conftest import GET_PARAMS
+
 # Patch the class method on api.py so every XtendApi instance is covered.
 GET_STATS = "custom_components.intergas_xtend.api.XtendApi.async_get_stats"
+SET_PARAMS = "custom_components.intergas_xtend.api.XtendApi.async_set_params"
+RESET_WARNING = "custom_components.intergas_xtend.api.XtendApi.async_reset_warning"
+# The coordinator imports monotonic by name, so this patch leaves the event
+# loop's clock alone.
+MONOTONIC = "custom_components.intergas_xtend.coordinator.monotonic"
 HOST = "10.20.30.1"
 REFUSED = XtendConnectionError("refused")
 
@@ -575,3 +594,230 @@ async def test_failed_press_keeps_the_current_interval(
     # The next scheduled failure continues the sequence where it was.
     await fail_scheduled_polls(hass, coordinator, 1)
     assert coordinator.failures == failures_before + 1
+
+
+# Installer parameters. GET_PARAMS is patched for every test by conftest.py
+# with params_payload_sample; the tests below patch it again to count calls.
+# params_payload_sample is a stand-in, not a capture: the owner's response
+# (tests/fixtures/params_values.json) is not in the repository yet.
+
+
+class Clock:
+    """Replacement for coordinator.monotonic that the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_only_the_used_params_are_stored(
+    hass: HomeAssistant,
+    stats_payload: dict[str, int | str],
+    params_payload_sample: dict[str, int],
+) -> None:
+    assert PARAMS_USED == ("P046",)
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    with (
+        patch(GET_STATS, return_value=stats_payload),
+        patch(GET_PARAMS, return_value=params_payload_sample) as get_params,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    assert get_params.call_count == 1
+    assert coordinator.params == {"P046": 1}
+    # The status entities keep reading the stats dict.
+    assert coordinator.data == stats_payload
+
+
+async def test_params_missing_from_the_response_are_left_out(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    with patch(GET_PARAMS, return_value={"P000": 0}):
+        entry = await setup_entry(hass, stats_payload)
+    assert entry.runtime_data.params == {}
+
+
+async def test_params_are_read_again_only_after_params_interval(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    clock = Clock()
+    with patch(MONOTONIC, clock):
+        entry = await setup_entry(hass, stats_payload)
+        coordinator = entry.runtime_data
+        assert coordinator.params_interval == DEFAULT_PARAMS_INTERVAL == 60
+
+        with (
+            patch(GET_STATS, return_value=stats_payload) as get_stats,
+            patch(GET_PARAMS, return_value={"P046": 0}) as get_params,
+        ):
+            clock.now += 59
+            await scheduled_poll(hass, coordinator)
+            assert get_stats.call_count == 1
+            assert get_params.call_count == 0
+            assert coordinator.params == {"P046": 1}
+
+            clock.now += 1
+            await scheduled_poll(hass, coordinator)
+            assert get_stats.call_count == 2
+            assert get_params.call_count == 1
+            assert coordinator.params == {"P046": 0}
+
+
+async def test_params_interval_comes_from_options(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    entry = await setup_entry(hass, stats_payload, options={CONF_PARAMS_INTERVAL: 120})
+    assert entry.runtime_data.params_interval == 120
+
+
+async def test_params_failure_keeps_the_poll_successful(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    with (
+        patch(GET_STATS, return_value=stats_payload),
+        patch(GET_PARAMS, side_effect=XtendResponseError("HTTP 500")),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    assert entry.state is ConfigEntryState.LOADED
+    assert coordinator.params is None
+    assert coordinator.last_update_success is True
+    assert coordinator.failures == 0
+    assert get_issue(hass) is None
+    state = hass.states.get("sensor.intergas_xtend_room_temperature")
+    assert state is not None
+    assert state.state == "26.41"
+
+    # A failed read after a good one clears params; the poll still succeeds.
+    with patch(GET_STATS, return_value=stats_payload):
+        with patch(GET_PARAMS, return_value={"P046": 1}) as get_params:
+            await scheduled_poll(hass, coordinator)
+        # params is None, so the next poll reads them without waiting.
+        assert get_params.call_count == 1
+        assert coordinator.params == {"P046": 1}
+
+        coordinator._params_forced = True
+        with patch(GET_PARAMS, side_effect=REFUSED):
+            await scheduled_poll(hass, coordinator)
+    assert coordinator.params is None
+    assert coordinator.last_update_success is True
+    assert coordinator.failures == 0
+
+
+async def test_failed_status_poll_does_not_read_params(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    entry = await setup_entry(hass, stats_payload)
+    coordinator = entry.runtime_data
+    coordinator._params_forced = True
+    with patch(GET_PARAMS) as get_params:
+        await fail_scheduled_polls(hass, coordinator, 1)
+    assert get_params.call_count == 0
+    assert coordinator.params == {"P046": 1}
+
+
+async def test_set_param_writes_then_reads_status_and_params(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    clock = Clock()
+    with patch(MONOTONIC, clock):
+        entry = await setup_entry(hass, stats_payload)
+        coordinator = entry.runtime_data
+        # Well inside params_interval: only the write forces the read.
+        clock.now += 1
+        with (
+            patch(SET_PARAMS) as set_params,
+            patch(GET_STATS, return_value=stats_payload) as get_stats,
+            patch(GET_PARAMS, return_value={"P046": 0}) as get_params,
+        ):
+            await coordinator.async_set_param("P046", 0)
+
+    set_params.assert_awaited_once_with({"P046": 0})
+    assert get_stats.call_count == 1
+    assert get_params.call_count == 1
+    assert coordinator.params == {"P046": 0}
+
+
+async def test_set_param_error_raises_and_does_not_refresh(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    entry = await setup_entry(hass, stats_payload)
+    coordinator = entry.runtime_data
+    with (
+        patch(SET_PARAMS, side_effect=XtendAuthError("refused")),
+        patch(GET_STATS, return_value=stats_payload) as get_stats,
+        patch(GET_PARAMS) as get_params,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await coordinator.async_set_param("P046", 0)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == EXC_SET_PARAM_FAILED
+    assert exc_info.value.translation_placeholders["param"] == "P046"
+    assert get_stats.call_count == 0
+    assert get_params.call_count == 0
+    assert coordinator._params_forced is False
+
+
+async def test_reset_warning_then_reads_status(
+    hass: HomeAssistant,
+    stats_payload_n095: dict[str, int | str],
+    stats_payload: dict[str, int | str],
+) -> None:
+    entry = await setup_entry(hass, stats_payload_n095)
+    coordinator = entry.runtime_data
+    with (
+        patch(RESET_WARNING) as reset_warning,
+        patch(GET_STATS, return_value=stats_payload) as get_stats,
+    ):
+        await coordinator.async_reset_warning(95)
+
+    reset_warning.assert_awaited_once_with(95)
+    assert get_stats.call_count == 1
+    assert coordinator.data["7940"] == 255
+
+
+async def test_reset_warning_error_raises_and_does_not_refresh(
+    hass: HomeAssistant, stats_payload_n095: dict[str, int | str]
+) -> None:
+    entry = await setup_entry(hass, stats_payload_n095)
+    coordinator = entry.runtime_data
+    with (
+        patch(RESET_WARNING, side_effect=REFUSED),
+        patch(GET_STATS) as get_stats,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await coordinator.async_reset_warning(95)
+
+    assert exc_info.value.translation_key == EXC_RESET_WARNING_FAILED
+    assert exc_info.value.translation_placeholders["code"] == "n095"
+    assert get_stats.call_count == 0
+
+
+def test_exception_messages_exist_in_all_files() -> None:
+    integration = Path(__file__).resolve().parent.parent / (
+        "custom_components/intergas_xtend"
+    )
+    files = (
+        integration / "strings.json",
+        integration / "translations" / "en.json",
+        integration / "translations" / "nl.json",
+    )
+    for path in files:
+        texts = json.loads(path.read_text(encoding="utf-8"))
+        exceptions = texts["exceptions"]
+        assert set(exceptions) == {EXC_SET_PARAM_FAILED, EXC_RESET_WARNING_FAILED}
+        assert "{param}" in exceptions[EXC_SET_PARAM_FAILED]["message"]
+        assert "{code}" in exceptions[EXC_RESET_WARNING_FAILED]["message"]
+        for key in exceptions:
+            assert "{host}" in exceptions[key]["message"]
+            assert "{error}" in exceptions[key]["message"]

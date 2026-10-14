@@ -74,6 +74,17 @@ RESET_WARNING_PATH = "/api/reset/warning"
 # 2026-10-14). It gives the SERVICE role needed to write parameters.
 SERVICE_CODE = "15"
 
+# Installer parameters the coordinator keeps from GET /api/params/values; all
+# other parameters in the response are dropped (owner decision, 2026-10-14).
+# The GET has no filter: the owner tested ?params= and ?fields= and neither
+# works, so the full list is read and filtered here.
+PARAMS_USED: tuple[str, ...] = ("P046",)
+
+# Translation keys (strings.json "exceptions") of the errors raised when a
+# write to the device fails.
+EXC_SET_PARAM_FAILED = "set_param_failed"
+EXC_RESET_WARNING_FAILED = "reset_warning_failed"
+
 # The stats ids read on every poll, in request order; all of them go into one
 # request. Meaning, scale factor and unit of each id are in
 # docs/stats-mapping.md; that file is the only source for field semantics.

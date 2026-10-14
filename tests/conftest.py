@@ -10,17 +10,51 @@ HTTP body read the fixture file directly.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
+# Patch target for the installer parameter GET on every XtendApi instance.
+GET_PARAMS = "custom_components.intergas_xtend.api.XtendApi.async_get_params"
+
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load custom_components/ in every test."""
+
+
+@pytest.fixture
+def params_payload_sample() -> dict[str, int]:
+    """Stand-in for the params GET result. NOT a capture from the device.
+
+    The owner's capture (tests/fixtures/params_values.json) is not in the
+    repository yet. Only P046 = 1 is known from the owner (2026-10-14); the
+    other keys and values are made up so that tests can check the filtering.
+    Replace this with the real fixture once it is stored.
+    """
+    return {"P000": 0, "P001": 3, "P045": 7, "P046": 1, "P047": 0, "P255": 12}
+
+
+@pytest.fixture(autouse=True)
+def auto_patch_get_params(
+    request: pytest.FixtureRequest, params_payload_sample: dict[str, int]
+) -> Iterator[None]:
+    """Answer the coordinator's params GET without network traffic.
+
+    Every set-up entry reads the installer parameters after its first status
+    poll. Tests that care patch GET_PARAMS again inside the test; the inner
+    patch wins. tests/test_api.py tests the real method and is left alone.
+    """
+    if request.module.__name__.endswith("test_api"):
+        yield
+        return
+    with patch(GET_PARAMS, return_value=params_payload_sample):
+        yield
 
 
 def _load_stats(name: str) -> dict[str, int | str]:

@@ -15,6 +15,12 @@ recovery steps; the next successful poll deletes it. Only scheduled polls
 count as failures: a manual poll (the "Poll now" button or the
 ``homeassistant.update_entity`` service) that fails keeps the current interval.
 
+The coordinator also reads the installer parameters, far less often than the
+status: after a successful status poll, once params_interval has passed. They
+are stored in ``coordinator.params``, not in ``coordinator.data``, so the
+status entities do not change. Writes (a parameter, a notification reset) also
+go through the coordinator, which reads the device again straight after them.
+
 This module must stay free of imports from __init__.py to avoid an import cycle.
 """
 
@@ -22,10 +28,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 import logging
+from time import monotonic
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -40,9 +48,12 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEVICE_NAME,
     DOMAIN,
+    EXC_RESET_WARNING_FAILED,
+    EXC_SET_PARAM_FAILED,
     FIRMWARE_FIELD,
     ISSUE_AP_UNREACHABLE,
     MANUFACTURER,
+    PARAMS_USED,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -109,6 +120,14 @@ class XtendCoordinator(DataUpdateCoordinator[dict[str, int | str]]):
         # True while the poll in progress was started by the scheduler, False
         # for a manual poll. Set by _async_refresh, read by _register_failure.
         self._scheduled_poll = False
+        # Installer parameters, only the keys in PARAMS_USED; None until the
+        # first successful read and after a failed one.
+        self.params: dict[str, int] | None = None
+        self.params_interval = params_interval_from_entry(entry)
+        # monotonic() time of the last params read attempt.
+        self._params_read_at: float | None = None
+        # True after a write: the next successful poll reads params as well.
+        self._params_forced = False
         super().__init__(
             hass,
             _LOGGER,
@@ -180,7 +199,78 @@ class XtendCoordinator(DataUpdateCoordinator[dict[str, int | str]]):
                 f"Error fetching status from {self.api.host}: {err}"
             ) from err
         self._register_success()
+        await self._async_update_params()
         return data
+
+    async def _async_update_params(self) -> None:
+        """Read the installer parameters when they are due.
+
+        They are due when none are stored, when params_interval has passed
+        since the last read, or after a write. This runs only after a
+        successful status poll, so during back-off params slow down too.
+
+        A failed read is logged at debug level and clears ``params``; it does
+        not fail the poll and does not count toward the back-off.
+        """
+        now = monotonic()
+        if (
+            self.params is not None
+            and not self._params_forced
+            and self._params_read_at is not None
+            and now - self._params_read_at < self.params_interval
+        ):
+            return
+        self._params_forced = False
+        self._params_read_at = now
+        try:
+            params = await self.api.async_get_params()
+        except XtendError as err:
+            _LOGGER.debug(
+                "Error fetching installer parameters from %s: %s", self.api.host, err
+            )
+            self.params = None
+            return
+        self.params = {key: params[key] for key in PARAMS_USED if key in params}
+
+    async def async_set_param(self, key: str, value: int) -> None:
+        """Write one installer parameter, then read status and params again.
+
+        ``async_refresh`` runs the poll straight away; ``async_request_refresh``
+        would go through the debouncer and could delay it.
+        """
+        try:
+            await self.api.async_set_params({key: value})
+        except XtendError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=EXC_SET_PARAM_FAILED,
+                translation_placeholders={
+                    "param": key,
+                    "host": self.api.host,
+                    "error": str(err),
+                },
+            ) from err
+        self._params_forced = True
+        await self.async_refresh()
+
+    async def async_reset_warning(self, code: int) -> None:
+        """Reset the active notification, then read the status again.
+
+        The refresh reads field 7940 straight after the reset.
+        """
+        try:
+            await self.api.async_reset_warning(code)
+        except XtendError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=EXC_RESET_WARNING_FAILED,
+                translation_placeholders={
+                    "code": f"n{code:03d}",
+                    "host": self.api.host,
+                    "error": str(err),
+                },
+            ) from err
+        await self.async_refresh()
 
     def _register_failure(self) -> None:
         """Count the failure and stretch the interval from the 3rd one on.
