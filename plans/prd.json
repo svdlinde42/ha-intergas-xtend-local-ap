@@ -4,7 +4,7 @@
     "description": "Repository skeleton for the custom integration exists",
     "steps": [
       "Create custom_components/intergas_xtend/__init__.py with empty async_setup_entry and async_unload_entry",
-      "Create manifest.json with domain intergas_xtend, name 'Intergas Xtend', version 0.1.0, iot_class local_polling, config_flow true, empty requirements, codeowners, documentation and issue_tracker URLs",
+      "Create manifest.json with domain intergas_xtend, name 'Intergas Xtend', version 0.2.0 (was 0.1.0 at first release; see the version item), iot_class local_polling, config_flow true, empty requirements, codeowners, documentation and issue_tracker URLs",
       "Create const.py with DOMAIN, DEFAULT_HOST = '10.20.30.1', DEFAULT_SCAN_INTERVAL = 10, MIN_SCAN_INTERVAL = 5, MAX_SCAN_INTERVAL = 60",
       "Create hacs.json with name and minimum HA version",
       "Create .gitignore for Python, .venv, .pytest_cache, .ruff_cache",
@@ -594,7 +594,7 @@
       "Add a section Versioning to AGENTS.md: the version lives only in manifest.json; never bump it automatically; before every git push, ask the owner whether to bump major or minor and bump it in its own commit",
       "Verify: grep finds 0.2.0 in manifest.json, no '0.1.0' or 'Version 0.1' is left outside plans/prd.json history text, and pytest passes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "api",
