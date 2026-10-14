@@ -51,6 +51,20 @@ NO_FAULT = 0
 # Response: {"stats": {"<hex id>": <int | str>}}
 STATS_PATH = "/api/stats/values"
 
+# REST endpoints for installer parameters and notification reset. Captured from
+# the device by the owner on 2026-10-14 (firmware V1.20-), not guessed. Details,
+# body shapes and open questions are in docs/params-api.md.
+#   POST /api/auth            {"code": "<service code>"} -> {"token", "role"}
+#   GET  /api/params/values   -> {"params": {"P000": <int>, ...}}, no auth
+#   POST /api/params/values   {"params": {...}}, needs cookie auth=<token><role>
+#   POST /api/reset/warning   {"code": <int>}, no auth
+AUTH_PATH = "/api/auth"
+PARAMS_PATH = "/api/params/values"
+RESET_WARNING_PATH = "/api/reset/warning"
+# Default service code from the Xtend installer manual (owner decision,
+# 2026-10-14). It gives the SERVICE role needed to write parameters.
+SERVICE_CODE = "15"
+
 # The stats ids read on every poll, in request order; all of them go into one
 # request. Meaning, scale factor and unit of each id are in
 # docs/stats-mapping.md; that file is the only source for field semantics.

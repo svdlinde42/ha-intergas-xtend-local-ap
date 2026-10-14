@@ -25,10 +25,19 @@ import pytest
 from custom_components.intergas_xtend import api as api_module
 from custom_components.intergas_xtend.api import (
     XtendApi,
+    XtendAuthError,
     XtendConnectionError,
+    XtendError,
     XtendResponseError,
 )
-from custom_components.intergas_xtend.const import STATS_FIELDS, STATS_PATH
+from custom_components.intergas_xtend.const import (
+    AUTH_PATH,
+    PARAMS_PATH,
+    RESET_WARNING_PATH,
+    SERVICE_CODE,
+    STATS_FIELDS,
+    STATS_PATH,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -231,3 +240,301 @@ async def test_bad_body_raises_response_error(
 
     with pytest.raises(XtendResponseError):
         await XtendApi(session, _host(server)).async_get_stats()
+
+
+# --------------------------------------------------------------------------- #
+# Auth, installer parameters and notification reset                           #
+# --------------------------------------------------------------------------- #
+
+# Fake token for the tests. Never put a real token from the device here.
+FAKE_TOKEN = "fake-token-0123"
+FAKE_COOKIE = f"auth={FAKE_TOKEN}SERVICE"
+
+RoutesFactory = Callable[[dict[tuple[str, str], Handler]], Awaitable[TestServer]]
+
+
+@pytest.fixture
+def xtend_routes(
+    socket_enabled: None, aiohttp_server: Callable[..., Awaitable[TestServer]]
+) -> RoutesFactory:
+    """Start a fake Xtend with one handler per (method, path)."""
+
+    async def _start(routes: dict[tuple[str, str], Handler]) -> TestServer:
+        app = web.Application()
+        for (method, path), handler in routes.items():
+            app.router.add_route(method, path, handler)
+        return await aiohttp_server(app)
+
+    return _start
+
+
+class Recorder:
+    """Record every request a handler sees: method, path, cookie and JSON body."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def handler(self, *responses: tuple[int, str]) -> Handler:
+        """Answer with ``responses`` in order; the last one repeats."""
+        answers = list(responses)
+
+        async def _handle(request: web.Request) -> web.Response:
+            body = await request.text()
+            self.calls.append(
+                {
+                    "method": request.method,
+                    "path": request.path,
+                    "cookie": request.headers.get("Cookie"),
+                    "json": json.loads(body) if body else None,
+                }
+            )
+            status, text = answers.pop(0) if len(answers) > 1 else answers[0]
+            return web.Response(status=status, text=text)
+
+        return _handle
+
+
+AUTH_OK = (200, json.dumps({"token": FAKE_TOKEN, "role": "SERVICE"}))
+PARAMS_BODY = json.dumps({"params": {"P000": 1, "P046": 1, "P255": 0}})
+
+
+async def test_authenticate_builds_cookie_from_token_and_role(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory
+) -> None:
+    auth, write = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("POST", PARAMS_PATH): write.handler((200, "{}")),
+        }
+    )
+    api = XtendApi(session, _host(server))
+
+    await api.async_authenticate()
+    await api.async_set_params({"P046": 1})
+
+    assert auth.calls == [
+        {"method": "POST", "path": AUTH_PATH, "cookie": None, "json": {"code": "15"}}
+    ]
+    assert SERVICE_CODE == "15"
+    assert write.calls[0]["cookie"] == FAKE_COOKIE
+
+
+async def test_get_params_returns_dict_and_sends_no_cookie(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory
+) -> None:
+    auth, read = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("GET", PARAMS_PATH): read.handler((200, PARAMS_BODY)),
+        }
+    )
+    api = XtendApi(session, _host(server))
+    # Even with a cookie in memory the read goes without it.
+    await api.async_authenticate()
+
+    params = await api.async_get_params()
+
+    assert params == {"P000": 1, "P046": 1, "P255": 0}
+    assert len(read.calls) == 1
+    assert read.calls[0]["cookie"] is None
+    assert len(auth.calls) == 1
+
+
+async def test_set_params_logs_in_first_and_sends_exact_body(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory
+) -> None:
+    auth, write = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("POST", PARAMS_PATH): write.handler((200, "{}")),
+        }
+    )
+
+    await XtendApi(session, _host(server)).async_set_params({"P046": 0})
+
+    assert len(auth.calls) == 1
+    assert write.calls == [
+        {
+            "method": "POST",
+            "path": PARAMS_PATH,
+            "cookie": FAKE_COOKIE,
+            "json": {"params": {"P046": 0}},
+        }
+    ]
+
+
+@pytest.mark.parametrize("refused", [401, 403])
+async def test_write_refused_once_reauthenticates_and_retries_once(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory, refused: int
+) -> None:
+    auth, write = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("POST", PARAMS_PATH): write.handler((refused, ""), (200, "{}")),
+        }
+    )
+
+    await XtendApi(session, _host(server)).async_set_params({"P046": 1})
+
+    assert len(auth.calls) == 2
+    assert len(write.calls) == 2
+    assert all(call["cookie"] == FAKE_COOKIE for call in write.calls)
+
+
+async def test_write_refused_twice_raises_auth_error_without_token(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory
+) -> None:
+    auth, write = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("POST", PARAMS_PATH): write.handler((401, "")),
+        }
+    )
+
+    with pytest.raises(XtendAuthError) as excinfo:
+        await XtendApi(session, _host(server)).async_set_params({"P046": 1})
+
+    assert len(auth.calls) == 2
+    assert len(write.calls) == 2
+    assert FAKE_TOKEN not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_refused_service_code_raises_auth_error(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory, status: int
+) -> None:
+    write = Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): Recorder().handler((status, "")),
+            ("POST", PARAMS_PATH): write.handler((200, "{}")),
+        }
+    )
+
+    with pytest.raises(XtendAuthError):
+        await XtendApi(session, _host(server)).async_set_params({"P046": 1})
+    assert write.calls == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"role": "SERVICE"}',
+        '{"token": "", "role": "SERVICE"}',
+        '{"token": 12, "role": "SERVICE"}',
+        f'{{"token": "{FAKE_TOKEN}"}}',
+    ],
+)
+async def test_auth_response_without_token_or_role_raises_auth_error(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory, body: str
+) -> None:
+    server = await xtend_routes({("POST", AUTH_PATH): Recorder().handler((200, body))})
+
+    with pytest.raises(XtendAuthError):
+        await XtendApi(session, _host(server)).async_authenticate()
+
+
+async def test_reset_warning_sends_code_without_cookie(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory
+) -> None:
+    auth, reset = Recorder(), Recorder()
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): auth.handler(AUTH_OK),
+            ("POST", RESET_WARNING_PATH): reset.handler((200, "")),
+        }
+    )
+
+    await XtendApi(session, _host(server)).async_reset_warning(82)
+
+    assert reset.calls == [
+        {
+            "method": "POST",
+            "path": RESET_WARNING_PATH,
+            "cookie": None,
+            "json": {"code": 82},
+        }
+    ]
+    assert auth.calls == []
+
+
+@pytest.mark.parametrize("body", ["not json", '{"other": {}}', '{"params": []}', "[]"])
+async def test_get_params_bad_body_raises_response_error(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory, body: str
+) -> None:
+    server = await xtend_routes({("GET", PARAMS_PATH): Recorder().handler((200, body))})
+
+    with pytest.raises(XtendResponseError):
+        await XtendApi(session, _host(server)).async_get_params()
+
+
+def _calls(api: XtendApi) -> dict[str, Callable[[], Awaitable[object]]]:
+    return {
+        "auth": api.async_authenticate,
+        "get_params": api.async_get_params,
+        "set_params": lambda: api.async_set_params({"P046": 1}),
+        "reset": lambda: api.async_reset_warning(82),
+    }
+
+
+@pytest.mark.parametrize("call", ["auth", "get_params", "set_params", "reset"])
+async def test_new_calls_map_non_200_to_response_error(
+    session: aiohttp.ClientSession, xtend_routes: RoutesFactory, call: str
+) -> None:
+    error = (500, "Internal Server Error")
+    server = await xtend_routes(
+        {
+            # Auth answers 500 only in the auth case; set_params needs a login.
+            ("POST", AUTH_PATH): Recorder().handler(
+                error if call == "auth" else AUTH_OK
+            ),
+            ("GET", PARAMS_PATH): Recorder().handler(error),
+            ("POST", PARAMS_PATH): Recorder().handler(error),
+            ("POST", RESET_WARNING_PATH): Recorder().handler(error),
+        }
+    )
+
+    with pytest.raises(XtendResponseError) as excinfo:
+        await _calls(XtendApi(session, _host(server)))[call]()
+    assert "500" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("call", ["auth", "get_params", "set_params", "reset"])
+async def test_new_calls_map_timeout_to_connection_error(
+    session: aiohttp.ClientSession,
+    xtend_routes: RoutesFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+) -> None:
+    release = asyncio.Event()
+
+    async def slow(request: web.Request) -> web.Response:
+        await release.wait()
+        return web.Response(text="{}")
+
+    server = await xtend_routes(
+        {
+            ("POST", AUTH_PATH): slow
+            if call == "auth"
+            else Recorder().handler(AUTH_OK),
+            ("GET", PARAMS_PATH): slow,
+            ("POST", PARAMS_PATH): slow,
+            ("POST", RESET_WARNING_PATH): slow,
+        }
+    )
+    monkeypatch.setattr(api_module, "REQUEST_TIMEOUT", 0.1)
+    try:
+        with pytest.raises(XtendConnectionError):
+            await _calls(XtendApi(session, _host(server)))[call]()
+    finally:
+        release.set()
+
+
+def test_auth_error_is_an_xtend_error() -> None:
+    # The coordinator catches XtendError; an auth failure must be caught too.
+    assert issubclass(XtendAuthError, XtendError)
