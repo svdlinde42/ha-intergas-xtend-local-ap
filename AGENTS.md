@@ -131,9 +131,19 @@ Actions on push.
   a tag runs `.github/workflows/release.yml`: it writes the tag version into the manifest,
   zips the integration and publishes the release (`zip_release` in `hacs.json`).
 - Never create or push a version tag automatically, not in a ralph iteration and not as
-  part of another change. Before tagging, ask the owner whether to bump major or minor.
+  part of another change. A push of commits needs no version step.
 - For a tag whose commit has no `release.yml`, run
   `gh workflow run release.yml -f tag=vX.Y.Z`.
+
+New version, only when the owner asks for one:
+
+1. Ask the owner whether to bump major or minor, and which commit to tag (default: `main`).
+2. `git tag vX.Y.Z <commit>` and `git push origin vX.Y.Z`. Wait until `release.yml` succeeds.
+3. Write the release notes in English from `git log <previous tag>..vX.Y.Z` and the README at
+   that tag. Sections: a one-line summary, `## New entities` or `## Features`, `## Changes`,
+   and the `**Full Changelog**` compare link. Describe what users see, not the commits.
+4. Show the notes to the owner. Only after their approval run
+   `gh release edit vX.Y.Z --notes-file <file>`.
 
 ## Conventions
 
