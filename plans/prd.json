@@ -689,7 +689,7 @@
       "In the Configuration section, describe the settings poll interval: default 60 s, 10 to 300 s; settings are read again straight after every change",
       "Verify: README.md contains 'Reset notification', 'DHW tank' and 'P046'"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

@@ -3,8 +3,9 @@
 Monitor and manage Intergas Xtend in HomeAssistant using the Xtend's local AP
 
 This is a Home Assistant custom integration, installed with HACS. It reads the status of an
-Intergas Xtend through the Wi-Fi access point (AP) of the Xtend. Version 0.2 is read-only: it
-does not change any setting on the boiler.
+Intergas Xtend through the Wi-Fi access point (AP) of the Xtend. Version 0.3 changes one setting
+on the boiler: the **DHW tank** switch (installer parameter P046). It can also reset the active
+notification. Everything else is read-only.
 
 ## Installation
 
@@ -32,7 +33,8 @@ Alternatively:
 1. Navigate to **Settings** → **Devices & Services**
 2. Click **+ Add Integration**
 3. Search for **"Intergas Xtend"**
-4. Enter the IP address of the Xtend (default `10.20.30.1`) and the poll interval in seconds
+4. Enter the IP address of the Xtend (default `10.20.30.1`), the poll interval and the settings
+   poll interval, both in seconds
 
 The integration does one request to the Xtend before it creates the entry. If that fails, check
 the network (see below).
@@ -44,6 +46,11 @@ After setup, configure these options via the integration's **Configure** button:
 | Option | Default | Description |
 |--------|---------|-------------|
 | Poll interval (seconds) | 10 | How often the status is read (5–60). Polling also keeps the access point awake. |
+| Settings poll interval (seconds) | 60 | How often the installer settings are read (10–300). |
+
+The settings are read together with a status poll, so during a backoff they are read less often
+too. After every change from Home Assistant, the status and the settings are read again straight
+away.
 
 ## Network
 
@@ -76,8 +83,21 @@ All entities belong to one device, **Intergas Xtend**. The device page links to 
 the Xtend and shows the firmware version. Names follow the labels of the Xtend summary page.
 Field meanings, scale factors and units come from [docs/stats-mapping.md](docs/stats-mapping.md).
 
-There is one button, **Poll now** (diagnostic). It is always available, also when the Xtend is
-unreachable.
+There are two buttons:
+
+- **Poll now** (diagnostic). It is always available, also when the Xtend is unreachable.
+- **Reset notification** (configuration). It resets the active notification code, for example
+  `n095`, on the Xtend. It is only available while a notification is active. After the reset
+  the status is read again straight away.
+
+There is one switch, **DHW tank** (configuration). It turns the domestic hot water tank on or
+off through installer parameter P046 (1 = on, 0 = off). It is unavailable when the settings
+could not be read.
+
+> **Warning:** the **DHW tank** switch changes the configuration of the boiler (installer
+> parameter P046). To write it, the integration logs in on the Xtend with the default service
+> code from the installer manual. The calls are described in
+> [docs/params-api.md](docs/params-api.md).
 
 There are 57 sensors: one for each of the 55 polled fields and 2 COP totals that the integration
 calculates. A value of 32767 from the device means "not available" and shows as unknown.
