@@ -13,6 +13,15 @@ DEFAULT_SCAN_INTERVAL = 10
 MIN_SCAN_INTERVAL = 5
 MAX_SCAN_INTERVAL = 60
 
+# Separate interval in seconds for reading the installer parameters (owner
+# decision, 2026-10-14). The settings change rarely, so they are read far less
+# often than the status. Entries created before this option existed have no
+# value for it and get the default.
+CONF_PARAMS_INTERVAL = "params_interval"
+DEFAULT_PARAMS_INTERVAL = 60
+MIN_PARAMS_INTERVAL = 10
+MAX_PARAMS_INTERVAL = 300
+
 # Back-off when the Xtend is unreachable. Once the access point has switched
 # itself off, polling cannot bring it back, so hammering it has no value.
 # From the BACKOFF_START_FAILURES-th consecutive failure on the interval is

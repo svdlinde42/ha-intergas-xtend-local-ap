@@ -35,6 +35,8 @@ from .const import (
     BACKOFF_FACTOR,
     BACKOFF_MAX_SECONDS,
     BACKOFF_START_FAILURES,
+    CONF_PARAMS_INTERVAL,
+    DEFAULT_PARAMS_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DEVICE_NAME,
     DOMAIN,
@@ -58,6 +60,20 @@ def scan_interval_from_entry(entry: ConfigEntry) -> int:
         entry.options.get(
             CONF_SCAN_INTERVAL,
             entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+        )
+    )
+
+
+def params_interval_from_entry(entry: ConfigEntry) -> int:
+    """Return the configured installer parameter poll interval in seconds.
+
+    Options win over data, like scan_interval_from_entry. Entries created by
+    version 0.1 or 0.2 have the key in neither and get DEFAULT_PARAMS_INTERVAL.
+    """
+    return int(
+        entry.options.get(
+            CONF_PARAMS_INTERVAL,
+            entry.data.get(CONF_PARAMS_INTERVAL, DEFAULT_PARAMS_INTERVAL),
         )
     )
 

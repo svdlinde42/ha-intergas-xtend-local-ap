@@ -6,11 +6,13 @@
         "description": "The Home Assistant host must be joined to the Wi-Fi access point of the Xtend. Polling also keeps that access point awake.",
         "data": {
           "host": "Host",
-          "scan_interval": "Poll interval (seconds)"
+          "scan_interval": "Poll interval (seconds)",
+          "params_interval": "Settings poll interval (seconds)"
         },
         "data_description": {
           "host": "IP address of the Xtend on its own access point, usually 10.20.30.1.",
-          "scan_interval": "How often the status is read, between 5 and 60 seconds."
+          "scan_interval": "How often the status is read, between 5 and 60 seconds.",
+          "params_interval": "How often the installer settings are read, between 10 and 300 seconds."
         }
       }
     },
@@ -27,10 +29,12 @@
       "init": {
         "title": "Intergas Xtend options",
         "data": {
-          "scan_interval": "Poll interval (seconds)"
+          "scan_interval": "Poll interval (seconds)",
+          "params_interval": "Settings poll interval (seconds)"
         },
         "data_description": {
-          "scan_interval": "How often the status is read, between 5 and 60 seconds. Polling also keeps the access point awake."
+          "scan_interval": "How often the status is read, between 5 and 60 seconds. Polling also keeps the access point awake.",
+          "params_interval": "How often the installer settings are read, between 10 and 300 seconds."
         }
       }
     }

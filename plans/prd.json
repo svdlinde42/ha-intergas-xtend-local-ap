@@ -628,7 +628,7 @@
       "Tests in tests/test_config_flow.py: the default is 60; 5 and 301 are rejected; the options flow stores the new value; an entry without the key gives 60",
       "Verify: pytest tests/test_config_flow.py passes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "coordinator",

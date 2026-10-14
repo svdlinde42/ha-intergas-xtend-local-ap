@@ -140,11 +140,15 @@ def test_strings_json_has_config_flow_texts() -> None:
     # Verify step of the config_flow item.
     strings = json.loads((INTEGRATION / "strings.json").read_text(encoding="utf-8"))
     config = strings["config"]
-    assert set(config["step"]["user"]["data"]) == {"host", "scan_interval"}
+    user_fields = {"host", "scan_interval", "params_interval"}
+    assert set(config["step"]["user"]["data"]) == user_fields
+    assert set(config["step"]["user"]["data_description"]) == user_fields
     assert {"cannot_connect", "invalid_response"} <= set(config["error"])
     assert "already_configured" in config["abort"]
     options = strings["options"]
-    assert set(options["step"]["init"]["data"]) == {"scan_interval"}
+    option_fields = {"scan_interval", "params_interval"}
+    assert set(options["step"]["init"]["data"]) == option_fields
+    assert set(options["step"]["init"]["data_description"]) == option_fields
 
 
 def test_strings_json_has_repairs_issue_texts() -> None:

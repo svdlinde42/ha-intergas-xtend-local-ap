@@ -15,8 +15,11 @@ from custom_components.intergas_xtend.api import (
     XtendResponseError,
 )
 from custom_components.intergas_xtend.config_flow import OPTIONS_SCHEMA
-from custom_components.intergas_xtend.const import DOMAIN
-from custom_components.intergas_xtend.coordinator import scan_interval_from_entry
+from custom_components.intergas_xtend.const import CONF_PARAMS_INTERVAL, DOMAIN
+from custom_components.intergas_xtend.coordinator import (
+    params_interval_from_entry,
+    scan_interval_from_entry,
+)
 
 GET_STATS = "custom_components.intergas_xtend.config_flow.XtendApi.async_get_stats"
 
@@ -42,7 +45,12 @@ async def test_user_flow_with_defaults_creates_entry(
     assert get_stats.call_count == 2
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Intergas Xtend (10.20.30.1)"
-    assert result["data"] == {CONF_HOST: "10.20.30.1", CONF_SCAN_INTERVAL: 10}
+    # The params interval was not entered, so the form default 60 is stored.
+    assert result["data"] == {
+        CONF_HOST: "10.20.30.1",
+        CONF_SCAN_INTERVAL: 10,
+        CONF_PARAMS_INTERVAL: 60,
+    }
     assert result["result"].unique_id == "10.20.30.1"
     assert result["result"].state is ConfigEntryState.LOADED
 
@@ -80,7 +88,11 @@ async def test_user_flow_shows_error_and_recovers(
         key.schema: key.description["suggested_value"]
         for key in result["data_schema"].schema
     }
-    assert suggested == {CONF_HOST: "10.20.30.5", CONF_SCAN_INTERVAL: 20}
+    assert suggested == {
+        CONF_HOST: "10.20.30.5",
+        CONF_SCAN_INTERVAL: 20,
+        CONF_PARAMS_INTERVAL: 60,
+    }
     assert hass.config_entries.async_entries(DOMAIN) == []
 
     with patch(GET_STATS, return_value=stats_payload):
@@ -90,7 +102,11 @@ async def test_user_flow_shows_error_and_recovers(
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_HOST: "10.20.30.5", CONF_SCAN_INTERVAL: 20}
+    assert result["data"] == {
+        CONF_HOST: "10.20.30.5",
+        CONF_SCAN_INTERVAL: 20,
+        CONF_PARAMS_INTERVAL: 60,
+    }
 
 
 async def test_user_flow_aborts_when_host_is_already_configured(
@@ -165,19 +181,25 @@ async def test_options_flow_updates_scan_interval_and_reloads(
         key for key in result["data_schema"].schema if key == CONF_SCAN_INTERVAL
     )
     assert schema_field.description == {"suggested_value": 10}
+    # The entry was made without a params interval, so the form shows 60.
+    params_field = next(
+        key for key in result["data_schema"].schema if key == CONF_PARAMS_INTERVAL
+    )
+    assert params_field.description == {"suggested_value": 60}
 
     with patch(
         "custom_components.intergas_xtend.async_setup_entry", return_value=True
     ) as setup_entry:
         result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {CONF_SCAN_INTERVAL: 30}
+            result["flow_id"], {CONF_SCAN_INTERVAL: 30, CONF_PARAMS_INTERVAL: 120}
         )
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {CONF_SCAN_INTERVAL: 30}
+    assert entry.options == {CONF_SCAN_INTERVAL: 30, CONF_PARAMS_INTERVAL: 120}
     assert entry.data[CONF_SCAN_INTERVAL] == 10
     assert scan_interval_from_entry(entry) == 30
+    assert params_interval_from_entry(entry) == 120
     # The update listener reloaded the entry: setup ran once more.
     assert setup_entry.call_count == 1
     assert entry.state is ConfigEntryState.LOADED
@@ -186,11 +208,92 @@ async def test_options_flow_updates_scan_interval_and_reloads(
 @pytest.mark.parametrize("value", [4, 61, "abc"])
 def test_options_schema_rejects_interval_out_of_range(value: int | str) -> None:
     with pytest.raises(vol.Invalid):
-        OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: value})
+        OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: value, CONF_PARAMS_INTERVAL: 60})
 
 
 @pytest.mark.parametrize(("value", "expected"), [(5, 5), ("60", 60), (30, 30)])
 def test_options_schema_accepts_interval_in_range(
     value: int | str, expected: int
 ) -> None:
-    assert OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: value}) == {CONF_SCAN_INTERVAL: expected}
+    assert OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: value, CONF_PARAMS_INTERVAL: 60}) == {
+        CONF_SCAN_INTERVAL: expected,
+        CONF_PARAMS_INTERVAL: 60,
+    }
+
+
+def test_params_interval_from_entry_prefers_options_and_defaults_to_60() -> None:
+    # Entries created by 0.1 and 0.2 have no params interval at all.
+    old_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "10.20.30.1", CONF_SCAN_INTERVAL: 10}
+    )
+    assert params_interval_from_entry(old_entry) == 60
+
+    data_only = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "10.20.30.1", CONF_PARAMS_INTERVAL: 90}
+    )
+    assert params_interval_from_entry(data_only) == 90
+
+    with_options = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "10.20.30.1", CONF_PARAMS_INTERVAL: 90},
+        options={CONF_PARAMS_INTERVAL: 200},
+    )
+    assert params_interval_from_entry(with_options) == 200
+
+
+@pytest.mark.parametrize("value", [5, 9, 301, "abc"])
+def test_options_schema_rejects_params_interval_out_of_range(value: int | str) -> None:
+    with pytest.raises(vol.Invalid):
+        OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: 10, CONF_PARAMS_INTERVAL: value})
+
+
+@pytest.mark.parametrize(("value", "expected"), [(10, 10), (60.0, 60), (300, 300)])
+def test_options_schema_accepts_params_interval_in_range(
+    value: float, expected: int
+) -> None:
+    # The slider gives a float; the stored value is an int like scan_interval.
+    result = OPTIONS_SCHEMA({CONF_SCAN_INTERVAL: 10, CONF_PARAMS_INTERVAL: value})
+    assert result[CONF_PARAMS_INTERVAL] == expected
+    assert type(result[CONF_PARAMS_INTERVAL]) is int
+
+
+@pytest.mark.parametrize("value", [5, 301])
+async def test_user_flow_rejects_params_interval_out_of_range(
+    hass: HomeAssistant, value: int
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(GET_STATS) as get_stats, pytest.raises(vol.Invalid):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "10.20.30.1",
+                CONF_SCAN_INTERVAL: 10,
+                CONF_PARAMS_INTERVAL: value,
+            },
+        )
+    assert get_stats.call_count == 0
+    assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+async def test_user_flow_stores_chosen_params_interval(
+    hass: HomeAssistant, stats_payload: dict[str, int | str]
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(GET_STATS, return_value=stats_payload):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "10.20.30.1",
+                CONF_SCAN_INTERVAL: 10,
+                CONF_PARAMS_INTERVAL: 300,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PARAMS_INTERVAL] == 300
+    assert params_interval_from_entry(result["result"]) == 300
